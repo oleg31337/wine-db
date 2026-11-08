@@ -11,6 +11,8 @@ Outputs (all in static/assets/, served at /assets/):
   apple-touch-icon.png  180, brand tile        - iOS home screen (must be opaque)
   icon-192.png          192, brand tile        - manifest / Android
   icon-512.png          512, brand tile        - manifest / Android install
+  icon-maskable-512.png 512, brand tile, wider
+                        margin                 - manifest `purpose: maskable`
 
 Run from the repo root:  .venv/bin/python scripts/make_icons.py
 """
@@ -99,6 +101,14 @@ def main() -> int:
                        ("icon-512.png", 512)):
         on_tile(glyph, size, bg=TILE_BG, glyph_ratio=0.72).save(OUT_DIR / name,
                                                                 format="PNG")
+
+    # Maskable variant: the platform crops this one to its OWN shape (circle,
+    # squircle, teardrop), so the artwork has to fit the "safe zone" - the
+    # centred circle of 80% diameter - and the tile must be full-bleed. At the
+    # 0.72 ratio above the glyph's corners land just outside that circle, so this
+    # one is drawn smaller (0.56 keeps the diagonal within 40% of the width).
+    on_tile(glyph, 512, bg=TILE_BG, glyph_ratio=0.56).save(
+        OUT_DIR / "icon-maskable-512.png", format="PNG")
 
     for p in sorted(OUT_DIR.glob("*.ico")) + sorted(OUT_DIR.glob("icon-*.png")) + \
             [OUT_DIR / "apple-touch-icon.png"]:

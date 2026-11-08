@@ -822,8 +822,29 @@
     });
   }
 
+  /* ---------------- service worker ---------------- */
+  /* Offline shell + versioned-asset cache. Deliberately fire-and-forget: the
+     worker is an enhancement, so a failure (insecure origin, unsupported
+     browser, storage blocked) must never stop the app from starting - the app
+     keeps working exactly as before, just without offline support. Called once
+     per page load from boot() (the browser itself de-duplicates registrations
+     of the same script URL/scope, so repeat calls are no-ops). */
+  function registerServiceWorker() {
+    if (!("serviceWorker" in navigator)) return;
+    navigator.serviceWorker.register("/sw.js").catch(function (err) {
+      if (window.console) console.warn("service worker registration failed:", err);
+    });
+  }
+
   /* ---------------- boot ---------------- */
   function boot() {
+    registerServiceWorker();
+    // Expose the display mode to CSS/JS without any visual change: the current
+    // UI is identical installed and in a tab.
+    document.documentElement.setAttribute(
+      "data-standalone", W.isStandalone() ? "true" : "false"
+    );
+
     bindAuth();
     bindSearch();
     bindFavorites();

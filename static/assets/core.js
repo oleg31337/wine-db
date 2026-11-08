@@ -284,6 +284,30 @@
     };
   };
 
+  /* ---------------------------------------------------------------------
+     Installed-app (PWA) detection.
+
+     There is no single API: Chromium reports it through the display-mode
+     media query, iOS Safari only through navigator.standalone on the home
+     screen app. Both are checked. The media query also covers
+     `display-mode: fullscreen`/`minimal-ui` launches, which behave the same
+     way for layout purposes (no browser chrome, safe areas apply).
+
+     Exposed as W.isStandalone() so any view can branch on it without
+     sniffing the user agent, and mirrored onto <html data-standalone> at boot
+     for CSS that needs it. Nothing in the current UI branches on it - this is
+     for future use (e.g. hiding "install this app" hints inside the app).
+     --------------------------------------------------------------------- */
+  W.isStandalone = function () {
+    var modes = ["standalone", "fullscreen", "minimal-ui"];
+    for (var i = 0; i < modes.length; i++) {
+      if (window.matchMedia && window.matchMedia("(display-mode: " + modes[i] + ")").matches) {
+        return true;
+      }
+    }
+    return window.navigator.standalone === true;
+  };
+
   W.GAUGES = [
     ["acidity", "Acidity"],
     ["sweetness", "Sweetness"],

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light only" />
+<meta name="theme-color" content="#f6f3ef" />
+<meta name="robots" content="noindex" />
+<title>wine-db · offline</title>
+<!-- Served by app/main.py at /offline.html and precached by sw.js. It has to
+     stand on its own offline, so the styles are inline (the app's CSP allows
+     `style-src 'unsafe-inline'`) instead of linking /assets/app.css, which may
+     not be in the cache yet on a first visit. No scripts: the CSP is
+     `script-src 'self'` and nothing here needs JS - "Try again" is a real
+     navigation back to the app. -->
+<style>
+  :root {
+    --bg: #f6f3ef;
+    --surface: #fffdfa;
+    --line: #ded5c9;
+    --ink: #3a332e;
+    --ink-soft: #6b6057;
+    --wine: #7b2d3e;
+    --radius: 12px;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: radial-gradient(120% 80% at 50% 0%, #efe6da, var(--bg));
+    color: var(--ink);
+    font-family: "Segoe UI", Roboto, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    font-size: 16px; line-height: 1.5;
+  }
+  body {
+    min-height: 100vh; min-height: 100dvh;
+    display: flex; align-items: center; justify-content: center;
+    padding: calc(1.25rem + var(--safe-top)) calc(1.25rem + var(--safe-right))
+             calc(1.25rem + var(--safe-bottom)) calc(1.25rem + var(--safe-left));
+  }
+  .card {
+    width: 100%; max-width: 400px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: 0 1px 2px rgba(58, 51, 46, 0.06), 0 6px 18px rgba(58, 51, 46, 0.07);
+    padding: 1.5rem 1.25rem;
+    text-align: center;
+  }
+  .mark { font-size: 2.2rem; line-height: 1; color: var(--wine); }
+  h1 {
+    font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+    font-size: 1.25rem; font-weight: 600; margin: 0.6rem 0 0.15rem;
+  }
+  .sub { color: #94897d; font-size: 0.78rem; margin: 0 0 1rem; }
+  p { color: var(--ink-soft); font-size: 0.92rem; margin: 0 0 1.1rem; }
+  a.btn {
+    display: inline-block; text-decoration: none;
+    background: var(--wine); color: #fffdfa;
+    border: 1px solid #5e2130; border-radius: 999px;
+    padding: 0.55rem 1.4rem; font-size: 0.92rem; font-weight: 600;
+  }
+  a.btn:active { background: #5e2130; }
+  @media (prefers-color-scheme: dark) { body { background: var(--bg); } }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="mark" aria-hidden="true">🍷</div>
+    <h1>Can’t reach wine-db</h1>
+    <p class="sub">private tasting notes</p>
+    <p>
+      Your cellar lives on the server, so this needs an internet connection.
+      Reconnect and try again — nothing has been lost.
+    </p>
+    <a class="btn" href="/">Try again</a>
+  </div>
+</body>
+</html>

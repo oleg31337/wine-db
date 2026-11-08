@@ -7,6 +7,15 @@
 <meta name="color-scheme" content="light only" />
 <meta name="theme-color" content="#f6f3ef" />
 <title>wine-db · tasting notes</title>
+<!-- iOS "Add to Home Screen" (installed PWA) metadata. `default` status-bar
+     style = iOS draws its own opaque status bar with dark text, which is what
+     suits this light UI; `black-translucent` would render white status text over
+     the cream header. Both the apple-prefixed and the standard capability names
+     are declared (Safari reads the first, other engines the second). -->
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="wine-db" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <!-- Icons: the same 🍷 mark as the in-app logo (.brand-mark), rasterized so every
      browser shows identical artwork instead of its own emoji font. Generate with
      scripts/make_icons.py. -->

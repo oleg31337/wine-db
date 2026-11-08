@@ -235,7 +235,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         @app.get("/manifest.webmanifest", include_in_schema=False)
         async def manifest() -> FileResponse:
-            return FileResponse(STATIC_DIR / "manifest.webmanifest")
+            # Explicit media type: browsers only treat the response as a web app
+            # manifest with application/manifest+json (a sniffed text/plain is
+            # rejected). Revalidated rather than cached indefinitely so a changed
+            # manifest is picked up on the next launch.
+            return FileResponse(
+                STATIC_DIR / "manifest.webmanifest",
+                media_type="application/manifest+json",
+                headers={"Cache-Control": "no-cache"},
+            )
+
+        @app.get("/sw.js", include_in_schema=False)
+        async def service_worker() -> FileResponse:
+            # Served from the root (not /assets) so the worker's default scope is
+            # the whole app. `no-cache` = revalidate every time: a service worker
+            # script that is cached indefinitely can never be updated, which is
+            # the classic way to brick an installed PWA.
+            worker = STATIC_DIR / "sw.js"
+            if not worker.is_file():
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+            return FileResponse(
+                worker,
+                media_type="text/javascript",
+                headers={"Cache-Control": "no-cache"},
+            )
+
+        @app.get("/offline.html", include_in_schema=False)
+        async def offline_page() -> FileResponse:
+            # Offline fallback, precached by sw.js. Public like the manifest: it
+            # is fetched by the worker, not by an authenticated session.
+            page = STATIC_DIR / "offline.html"
+            if not page.is_file():
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+            return FileResponse(
+                page, media_type="text/html", headers={"Cache-Control": "no-cache"}
+            )
 
         @app.get("/favicon.ico", include_in_schema=False)
         async def favicon() -> FileResponse:
