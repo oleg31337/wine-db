@@ -95,9 +95,11 @@
     return el("div", { class: "gauges" }, rows);
   };
 
-  /* 0-3 gauge picker used in the edit form. Renders as a 3-segment progress
-   * bar: tap a segment to set that level, tap the leftmost (0) to clear to
-   * "no such taste". Tapping the current level again clears to unassessed.
+  /* 0-3 gauge picker used in the edit form. Renders as an ✕ button followed by a
+   * 3-segment progress bar: tap a segment to set that level (1-3), tap ✕ for
+   * "no such taste" (stored value 0). The ✕ is deliberately outside the fill
+   * ramp, so it can never be mistaken for the lowest level. Tapping the current
+   * selection (✕ or a level) again clears to unassessed (null).
    */
   W.gaugeInput = function (key, label, current, onChange) {
     var value = current === null || current === undefined ? null : Number(current);
@@ -113,7 +115,7 @@
     function paint() {
       W.$$(".seg", group).forEach(function (seg) {
         var n = Number(seg.dataset.val);
-        var on = value !== null && n <= value;
+        var on = n === 0 ? value === 0 : value !== null && n <= value;
         seg.classList.toggle("on", on);
         seg.setAttribute("aria-pressed", on ? "true" : "false");
       });
@@ -121,24 +123,30 @@
 
     for (var i = 0; i <= 3; i++) {
       (function (n) {
-        group.appendChild(
-          el("button", {
-            type: "button",
-            class: "seg",
-            dataset: { val: String(n) },
-            "aria-label": n === 0 ? "No " + label.toLowerCase() : label + " " + n,
-            onclick: function () {
-              // Tap the active level (or 0 when set) to clear -> unassessed.
-              if (value === n) {
-                value = null;
-              } else {
-                value = n;
-              }
-              paint();
-              onChange(value);
-            },
-          })
-        );
+        var attrs = {
+          type: "button",
+          class: "seg" + (n === 0 ? " seg-none" : ""),
+          dataset: { val: String(n) },
+          "aria-label": n === 0 ? "No " + label.toLowerCase() + " (no such taste)"
+                               : label + " " + n,
+          onclick: function () {
+            // Tap the active level (or ✕ when set) to clear -> unassessed.
+            if (value === n) {
+              value = null;
+            } else {
+              value = n;
+            }
+            paint();
+            onChange(value);
+          },
+        };
+        if (n === 0) {
+          // A filled "0" cell read as the lowest LEVEL of the bar; an ✕ states
+          // the absence of the taste instead. The stored value is still 0.
+          attrs.text = "✕";
+          attrs.title = "No such taste";
+        }
+        group.appendChild(el("button", attrs));
       })(i);
     }
     paint();
@@ -146,7 +154,7 @@
     row.appendChild(
       el("p", {
         class: "hint",
-        text: "0 = no such taste · tap the same segment to clear.",
+        text: "✕ = no such taste · tap the same segment to clear.",
       })
     );
     return row;

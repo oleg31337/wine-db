@@ -367,7 +367,22 @@ main {
   background: linear-gradient(90deg, #9c6b74, var(--wine));
   border-color: var(--wine-deep);
 }
-.gauge-pick .seg:first-child.on { background: var(--surface-2); border-color: var(--line-strong); }
+/* "No such taste" (value 0). Kept OUT of the fill ramp on purpose: fixed width,
+   dashed outline, and a selected state that is tinted rather than filled, so the
+   ✕ can never look like the lowest level of the bar. */
+.gauge-pick .seg-none {
+  flex: 0 0 34px;
+  border-style: dashed;
+  color: var(--ink-faint);
+  font-size: 0.95rem;
+}
+.gauge-pick .seg-none:hover { border-color: var(--line-strong); }
+.gauge-pick .seg-none.on {
+  background: var(--wine-tint);
+  border-style: solid;
+  border-color: var(--wine);
+  color: var(--wine-deep);
+}
 .gauge-pick .seg:focus-visible { outline: 2px solid var(--wine); outline-offset: 1px; }
 
 /* ---------- comments ---------- */
