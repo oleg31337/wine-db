@@ -160,9 +160,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Deploy version stamped onto every static asset URL so a fresh build always
     # ships its JS/CSS. A long-lived SPA tab only loads scripts once; without
     # this, a rebuild could leave the tab running a stale asset until a manual
-    # reload. APP_VERSION is set at build time (Dockerfile) to the git SHA; the
-    # process-start timestamp is a safe per-deploy fallback.
-    asset_version = settings.app_version or str(int(time.time()))
+    # reload. APP_VERSION is set at build time (scripts/build.sh passes the git
+    # SHA). "local" is the Dockerfile's ARG default, i.e. a build that never got a
+    # SHA: treating it as unset and falling back to the process start time means
+    # such a deploy still busts caches on every restart instead of freezing one
+    # stamp forever (which silently pinned old JS in browsers).
+    asset_version = settings.app_version
+    if not asset_version or asset_version == "local":
+        asset_version = str(int(time.time()))
 
     rate_rules = [
         Rule(

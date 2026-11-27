@@ -831,9 +831,21 @@
      of the same script URL/scope, so repeat calls are no-ops). */
   function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
-    navigator.serviceWorker.register("/sw.js").catch(function (err) {
-      if (window.console) console.warn("service worker registration failed:", err);
-    });
+    navigator.serviceWorker
+      .register("/sw.js")
+      .then(function (reg) {
+        // Browsers only look for a new worker on navigation, and otherwise at
+        // most once per 24h. An installed app (or a tab left open) can go days
+        // without a navigation, so ask explicitly on every boot: /sw.js is
+        // served no-cache, so this is a cheap conditional GET that finds a new
+        // deploy right away.
+        try {
+          if (reg && reg.update) reg.update().catch(function () {});
+        } catch (e) { /* ignore: an update check is best-effort */ }
+      })
+      .catch(function (err) {
+        if (window.console) console.warn("service worker registration failed:", err);
+      });
   }
 
   /* ---------------- boot ---------------- */

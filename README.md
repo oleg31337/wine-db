@@ -279,17 +279,38 @@ independently of, any login.
   comes from the server, so a deploy can never be masked by a stale shell. If the
   origin can't be reached (offline, server down, or no answer within 8 s) the
   worker returns `offline.html`.
-- **`/assets/*` — cache first, keyed on the exact URL including `?v=<git-sha>`.**
-  Every asset link is stamped with the deploy version (`app/main.py` `index()`),
-  so the query changes on every deploy and a cache hit can only ever be the
-  bundle the current document was built against — old JS can never be paired
-  with new HTML.
+- **`/assets/*` — network first, cache only as an offline fallback.** Every load
+  revalidates the asset (a conditional GET; typically a bodyless `304`), so an
+  edit or deploy shows up on the *next page load* instead of whenever a cache
+  entry happens to expire. This deliberately trades a little speed for freshness —
+  it is the same guarantee the server's `Cache-Control: no-cache` asks for. (It
+  was cache-first briefly; that silently kept serving old JS/CSS whenever the
+  `?v=` stamp didn't change, which is the classic "my change isn't showing up"
+  trap.)
 - **`/api/*` — not intercepted at all.** Authenticated JSON is never cached,
   replayed or served from a previous session; the worker stays out of the path
   of logins, CSRF-protected writes and the `no-store` API responses.
 - **Third-party origins — untouched.** The app loads no external resources.
-- Cache names are versioned (`wine-db-static-v1`); old versions are deleted on
+- Cache names are versioned (`wine-db-static-v2`); old versions are deleted on
   activation and the asset cache is capped at 80 entries (oldest evicted first).
+
+### Making a change appear
+
+Both layers are automatic — there is nothing to click or clear:
+
+1. **The HTML is never cached**, so every launch fetches the current document.
+2. **Every asset link carries `?v=<deploy version>`** (`app/main.py` `index()`):
+   `scripts/build.sh` stamps the git SHA, and a build with no SHA (plain
+   `docker compose build`, APP_VERSION=`local`) falls back to the **process start
+   time**, so restarting the container also changes every URL.
+3. **The worker revalidates assets**, and `app.js` calls
+   `registration.update()` on every boot so a new `sw.js` is picked up without
+   waiting for the browser's 24 h update check.
+
+Because a `?v=` change also means the asset is a cache miss, even a hard `?v=`
+reuse still gets fresh bytes from the revalidation. If you *do* need to force a
+client to drop everything, removing the home-screen icon and re-adding it clears
+the installed app's storage.
 
 **Bump `VERSION` in `static/sw.js`** when you change its caching logic or
 `static/offline.html` — that is what refreshes the precached offline page. Asset

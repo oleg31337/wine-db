@@ -16,12 +16,15 @@
  *                       cached or replayed, and the worker must not sit between
  *                       the app and its CSRF-protected endpoints. (The server
  *                       already sends `Cache-Control: no-store` for these.)
- *   /assets/*           cache-first, keyed on the EXACT url including the
- *                       `?v=<git-sha>` query that app/main.py stamps onto every
- *                       asset link. That query changes on every deploy, so a
- *                       cache hit is always the bundle the current document was
- *                       built against - cache-first can never mix an old
- *                       bundle with new HTML.
+ *   /assets/*           network-first. Freshness wins over speed: every load
+ *                       revalidates the asset (conditional GET, 304 = cheap), so
+ *                       a change on the server shows up on the very next load
+ *                       instead of waiting for the ?v= stamp to change. The copy
+ *                       in the cache is only used when the network fails.
+ *                       (Cache-first was tried here and removed: it silently
+ *                       served old JS/CSS whenever a deploy reused a version
+ *                       stamp, which is exactly the "my change isn't showing up"
+ *                       trap.)
  *   everything else     untouched (e.g. /healthz, /manifest.webmanifest: the
  *   + cross-origin      worker added no value there; browsers handle them).
  *
@@ -31,13 +34,13 @@
  *
  * VERSION: bump when you change this file's caching behaviour OR the contents
  * of /offline.html (the precached copy is only refreshed when a new worker
- * installs). Asset entries do not need a bump - their URLs are versioned and
- * the cache is bounded by MAX_STATIC_ENTRIES.
+ * installs). Asset entries do not need a bump - the cache is bounded by
+ * MAX_STATIC_ENTRIES and assets are revalidated on every load anyway.
  */
 
 "use strict";
 
-var VERSION = "v1";
+var VERSION = "v2";
 var CACHE_PREFIX = "wine-db-static-";
 var STATIC_CACHE = CACHE_PREFIX + VERSION;
 var OFFLINE_URL = "/offline.html";
@@ -137,7 +140,7 @@ self.addEventListener("fetch", function (event) {
   }
 
   if (url.pathname.indexOf("/assets/") === 0) {
-    event.respondWith(cacheFirstAsset(request));
+    event.respondWith(networkFirstAsset(request));
     return;
   }
 
@@ -163,17 +166,25 @@ async function networkFirstNavigation(request) {
   }
 }
 
-async function cacheFirstAsset(request) {
+async function networkFirstAsset(request) {
   var cache = await caches.open(STATIC_CACHE);
-  var hit = await cache.match(request);
-  if (hit) return hit;
-
-  var response = await fetch(request);
-  if (response && response.status === 200 && response.type === "basic") {
-    await cache.put(request, response.clone());
-    await trimCache(cache);
+  try {
+    // {cache: "no-cache"} = revalidate with the server every time (a 304 costs
+    // one small request and no body), so a changed file is picked up on the very
+    // next load. This is what the server's own Cache-Control: no-cache asked for
+    // and what the worker used to override.
+    var response = await fetch(request, { cache: "no-cache" });
+    if (response && response.status === 200 && response.type === "basic") {
+      await cache.put(request, response.clone());
+      await trimCache(cache);
+    }
+    return response;
+  } catch (err) {
+    // Network unreachable: fall back to the last good copy, if we have one.
+    var hit = await cache.match(request);
+    if (hit) return hit;
+    throw err;
   }
-  return response;
 }
 
 async function fetchWithTimeout(request, ms) {

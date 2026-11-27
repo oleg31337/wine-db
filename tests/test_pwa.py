@@ -13,6 +13,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import re
 
 from PIL import Image
 
@@ -104,7 +105,9 @@ def test_frontend_registers_the_url_the_server_actually_serves(client):
     """The registration call in the browser bundle and the route that serves the
     worker are two separately deployed artifacts; they must agree."""
     body = client.get("/assets/app.js").text
-    assert 'serviceWorker.register("/sw.js")' in body
+    # Tolerate formatting: the call is chained/wrapped in the source.
+    assert re.search(r'serviceWorker\s*\.\s*register\(\s*"/sw\.js"\s*\)', body), \
+        "app.js does not register /sw.js"
     assert client.get("/sw.js").status_code == 200
 
 
