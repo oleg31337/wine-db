@@ -236,9 +236,20 @@ Frontend is vanilla JS under `static/` (no build step). Run the dev server with
 ## Deploy notes
 
 - Terminate TLS at the reverse proxy; the app expects plain HTTP behind it.
+  `deploy/nginx-wine-db.conf` is a hardened sample: spoof-proof
+  `X-Forwarded-For`, rate-limit zones for login/password and the AI endpoints,
+  an ACME `/.well-known/acme-challenge/` location (without it renewals fail
+  silently), TLS session/cipher hygiene, slowloris timeouts, a per-client
+  connection cap, `444`/`ssl_reject_handshake` drops for names the box does not
+  serve, and no duplicate security headers (the app owns the CSP).
+- **Set `TRUSTED_HOSTS` to your public hostname** in an exposed deployment. It is
+  a second line of defence: with `*` the app answers any `Host:` header, so a
+  misconfigured (or replaced) proxy would forward host-confusion traffic to it.
+  With the hostname set the app answers `421` to anything else.
 - Raise the proxy body limit to comfortably exceed `MAX_UPLOAD_BYTES`
   (e.g. nginx `client_max_body_size 12m;` or Caddy `max_body_size 12M`) — the
-  app already shrinks photos client-side, but the limit is a safety net.
+  app already shrinks photos client-side, but the limit is a safety net. The
+  backup-restore route needs `MAX_BACKUP_BYTES` on its own location only.
 - `data/` and `pgdata/` are host state — never commit them (see `.gitignore`).
   Back them up regularly.
 - The container runs as a non-root user with a read-only root filesystem,

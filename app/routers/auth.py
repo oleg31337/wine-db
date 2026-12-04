@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections import defaultdict, deque
+from collections import deque
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select
@@ -40,34 +40,71 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 # global rate limiter): per-username and per-IP failure windows.
 _FAIL_WINDOW_SECONDS = 300
 _MAX_FAILURES = 10
-_failures: dict[str, deque[float]] = defaultdict(deque)
+# Ceiling on tracked keys. BOTH key kinds are attacker-influenced ("user:" from
+# any submitted username, "ip:" from a source address, and one IPv6 /64 holds
+# 2**64 addresses), so the map must be bounded or it becomes a slow memory DoS.
+_MAX_TRACKED_KEYS = 4096
+# key -> deque[(monotonic timestamp, client address)]
+_failures: dict[str, deque[tuple[float, str]]] = {}
 
 # A dummy hash so a login attempt for an unknown user costs the same as a real one
 # (prevents username enumeration by timing).
 _DUMMY_HASH = hash_password("wine-db-timing-equalizer-0000")
 
 
-def _prune(key: str) -> deque[float]:
+def _prune(key: str) -> deque[tuple[float, str]]:
+    """Drop entries outside the window, and the key itself when it empties.
+
+    Removing the empty key matters: otherwise every username and address ever
+    seen stays in the map forever.
+    """
     now = time.monotonic()
-    bucket = _failures[key]
-    while bucket and now - bucket[0] > _FAIL_WINDOW_SECONDS:
+    bucket = _failures.get(key)
+    if bucket is None:
+        return deque()
+    while bucket and now - bucket[0][0] > _FAIL_WINDOW_SECONDS:
         bucket.popleft()
+    if not bucket:
+        _failures.pop(key, None)
+        return deque()
     return bucket
+
+
+def _make_room() -> None:
+    """Enforce _MAX_TRACKED_KEYS before inserting a new key."""
+    if len(_failures) < _MAX_TRACKED_KEYS:
+        return
+    now = time.monotonic()
+    for key in [k for k, v in _failures.items() if not v or now - v[-1][0] > _FAIL_WINDOW_SECONDS]:
+        _failures.pop(key, None)
+    while len(_failures) >= _MAX_TRACKED_KEYS:
+        _failures.pop(next(iter(_failures)))
 
 
 def _check_locked(keys: list[str]) -> None:
     for key in keys:
-        if len(_prune(key)) >= _MAX_FAILURES:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many failed attempts. Try again later.",
-            )
+        bucket = _prune(key)
+        if len(bucket) < _MAX_FAILURES:
+            continue
+        # A per-USERNAME lock must not be triggerable by a single client: that is
+        # a denial of service against the account's owner (classically the admin),
+        # and one client is already stopped by the per-IP rule here plus the
+        # global rate limiter. Attempts spread over 2+ source addresses still
+        # lock the username, which is what that rule is for.
+        if key.startswith("user:") and len({ip for _, ip in bucket}) < 2:
+            continue
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed attempts. Try again later.",
+        )
 
 
-def _record_failure(keys: list[str]) -> None:
+def _record_failure(keys: list[str], ip: str) -> None:
     now = time.monotonic()
     for key in keys:
-        _prune(key).append(now)
+        _prune(key)
+        _make_room()
+        _failures.setdefault(key, deque()).append((now, ip))
 
 
 def _clear_failures(keys: list[str]) -> None:
@@ -102,7 +139,7 @@ def login(
     ok = verify_password(payload.password, stored_hash)
 
     if not user or not user.is_active or not ok:
-        _record_failure(keys)
+        _record_failure(keys, ip)
         # Deliberately identical message for every failure mode.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password"

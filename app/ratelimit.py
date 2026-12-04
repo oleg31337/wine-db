@@ -7,12 +7,43 @@ credential stuffing and AI-endpoint abuse from the internet.
 
 from __future__ import annotations
 
+import ipaddress
 import threading
 import time
 from dataclasses import dataclass, field
 
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+
+# Hard ceiling on tracked buckets. Each bucket is tiny, but the key is derived
+# from a client address: an attacker who can source from many addresses (a
+# routable IPv6 /64 holds 2**64 of them) would otherwise grow this map without
+# limit. At the cap, expired buckets go first, then the oldest inserted.
+MAX_BUCKETS = 20_000
+
+
+def _bucket_key(raw: str) -> str:
+    """Normalise a client address into one rate-limit identity.
+
+    * IPv6 is collapsed to its /64: one subscriber is normally delegated a whole
+      /64 and can bind addresses freely, so keying on the full address would let
+      a single attacker mint a fresh bucket per request - both an unbounded map
+      and a complete rate-limit bypass. /64 is the smallest block normally routed
+      to one customer.
+    * IPv4-mapped IPv6 (``::ffff:a.b.c.d``) is unwrapped to its IPv4 form first,
+      otherwise every IPv4 client behind such a socket would share one bucket.
+    * Anything that is not an address (e.g. "unknown") is used verbatim.
+    """
+    try:
+        addr = ipaddress.ip_address(raw)
+    except ValueError:
+        return raw
+    if isinstance(addr, ipaddress.IPv6Address):
+        mapped = addr.ipv4_mapped
+        if mapped is not None:
+            return str(mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
 
 
 @dataclass
@@ -60,7 +91,7 @@ class RateLimitMiddleware:
         # FORWARDED_ALLOW_IPS). With the proxy fronting the traffic, this is the
         # real client IP; otherwise it falls back to the socket peer.
         client = scope.get("client")
-        return client[0] if client else "unknown"
+        return _bucket_key(client[0]) if client else "unknown"
 
     def _match(self, path: str, method: str) -> Rule:
         for rule in self.rules:
@@ -78,12 +109,26 @@ class RateLimitMiddleware:
         for key in stale:
             self._state.buckets.pop(key, None)
 
+    def _make_room(self, now: float) -> None:
+        """Keep the bucket map bounded (called only when inserting a new key).
+
+        Dicts preserve insertion order, so dropping from the front evicts the
+        oldest buckets first - the ones least likely to still matter.
+        """
+        if len(self._state.buckets) < MAX_BUCKETS:
+            return
+        for key in [k for k, b in self._state.buckets.items() if b.reset_at <= now]:
+            self._state.buckets.pop(key, None)
+        while len(self._state.buckets) >= MAX_BUCKETS:
+            self._state.buckets.pop(next(iter(self._state.buckets)))
+
     def _consume(self, key: tuple[str, str], rule: Rule) -> tuple[bool, int, int]:
         now = time.monotonic()
         with self._state.lock:
             self._sweep(now)
             bucket = self._state.buckets.get(key)
             if bucket is None or bucket.reset_at <= now:
+                self._make_room(now)
                 bucket = _Bucket(reset_at=now + rule.window, count=0)
                 self._state.buckets[key] = bucket
             bucket.count += 1

@@ -221,17 +221,17 @@ def bootstrap_admin(db: Session, settings: Settings, log) -> None:
                 "Generate a hash with `python -m app.tools.admin_hash \"<password>\"`."
             )
         # Development: create a throwaway admin so the app is usable.
-        import secrets as _secrets
-
         username = username or "admin"
         if not pw_hash:
-            pw_hash = hash_password(_secrets.token_urlsafe(16))
+            generated = secrets.token_urlsafe(16)
+            pw_hash = hash_password(generated)
             if log:
-                log(
-                    "DEV admin %r password auto-generated (not for production): %s",
-                    username,
-                    _secrets.token_urlsafe(8),
-                )
+                # Development only - the production path above raises instead, so
+                # this never runs on an exposed instance. Log the value that was
+                # actually hashed (the old code logged a DIFFERENT random string,
+                # so the "password" printed was useless).
+                log("DEV admin %r password auto-generated (not for production): %s",
+                    username, generated)
 
     existing = db.scalar(select(User).where(func.lower(User.username) == username.lower()))
     if existing is None:

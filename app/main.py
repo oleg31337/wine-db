@@ -11,6 +11,7 @@ Security posture (TLS itself is terminated by the reverse proxy):
 from __future__ import annotations
 
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -32,6 +33,9 @@ logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
+# Characters allowed in the asset version stamped onto asset URLs.
+_SAFE_VERSION_RE = re.compile(r"[^A-Za-z0-9._-]")
+
 CSP = (
     "default-src 'self'; "
     "script-src 'self'; "
@@ -44,6 +48,11 @@ CSP = (
     "media-src 'self' blob:; "
     "connect-src 'self'; "
     "font-src 'self'; "
+    # The PWA's service worker and manifest are same-origin. Both would inherit
+    # from default-src/'self' anyway; declaring them makes the requirement
+    # explicit so a future CSP edit cannot silently break installation.
+    "worker-src 'self'; "
+    "manifest-src 'self'; "
     "object-src 'none'; "
     "base-uri 'none'; "
     "form-action 'self'; "
@@ -84,9 +93,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 class BodySizeLimitMiddleware:
     """Reject oversized bodies before they are buffered anywhere."""
 
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(self, app: ASGIApp, max_bytes: int, backup_bytes: int | None = None) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        # The backup-restore route needs its own (larger) ceiling. This used to be
+        # hardcoded to 512 MB, which silently ignored a lowered MAX_BACKUP_BYTES.
+        self.backup_bytes = backup_bytes if backup_bytes is not None else max_bytes
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -94,7 +106,7 @@ class BodySizeLimitMiddleware:
             return
 
         path = scope.get("path", "")
-        limit = 512 * 1024 * 1024 if path.startswith("/api/backup/import") else self.max_bytes
+        limit = self.backup_bytes if path.startswith("/api/backup/import") else self.max_bytes
 
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
         declared = headers.get("content-length")
@@ -168,6 +180,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     asset_version = settings.app_version
     if not asset_version or asset_version == "local":
         asset_version = str(int(time.time()))
+    else:
+        # It is interpolated into HTML attributes. It comes from the build (not
+        # from a request), but an unvalidated value here is a markup-injection
+        # primitive for anyone who can influence the build env, so keep it to a
+        # conservative character set.
+        asset_version = _SAFE_VERSION_RE.sub("", asset_version)[:64] or str(int(time.time()))
 
     rate_rules = [
         Rule(
@@ -184,10 +202,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rules=rate_rules,
         default=Rule(limit=settings.rate_limit_api_per_minute, name="default"),
     )
-    app.add_middleware(SecurityHeadersMiddleware)
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_upload_bytes + 512 * 1024)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=settings.max_upload_bytes + 512 * 1024,
+        # A multipart body is slightly larger than the archive it carries.
+        backup_bytes=settings.max_backup_bytes + 1024 * 1024,
+    )
     if settings.trusted_host_list != ["*"]:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_host_list)
+    # Registered LAST, so it is the OUTERMOST layer: Starlette wraps middleware in
+    # reverse registration order, and this way the headers also cover responses
+    # produced by the layers inside it (a 400 bad Host, a 413 oversized body, a
+    # 429 rate-limit rejection) - not just the app's own responses.
+    app.add_middleware(SecurityHeadersMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -222,9 +249,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # small /tmp tmpfs, and per-request files that are never deleted would
         # slowly fill it — and let a traffic flood DoS the app. In-memory is both
         # faster and leak-free.
-        import re as _re
-
-        _index_html = _re.sub(
+        _index_html = re.sub(
             r'(src|href)="/assets/([^"?]+)"',
             lambda m: f'{m.group(1)}="/assets/{m.group(2)}?v=' + asset_version + '"',
             (STATIC_DIR / "index.html").read_text(encoding="utf-8"),

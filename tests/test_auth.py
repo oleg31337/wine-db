@@ -319,3 +319,83 @@ def test_development_auto_generates_admin_when_missing():
         u = db.scalar(select(User).where(User.username == "admin"))
         assert u is not None
         assert u.is_admin is True
+
+
+# ------------------------------------------------ throttle: bounded + DoS-safe
+
+
+def test_one_client_cannot_lock_somebody_elses_account():
+    """Repeated failures against one username from ONE address must not lock it.
+
+    Classic admin-lockout DoS: an attacker needs no password to deny the owner
+    access, and it bought nothing because that address is already blocked by the
+    per-IP rule plus the global rate limiter.
+    """
+    from app.routers import auth as auth_router
+
+    auth_router.reset_throttle()
+    try:
+        for _ in range(auth_router._MAX_FAILURES + 2):
+            auth_router._record_failure(["user:admin"], "203.0.113.5")
+        auth_router._check_locked(["user:admin"])  # must NOT raise
+    finally:
+        auth_router.reset_throttle()
+
+
+def test_distributed_failures_still_lock_the_username():
+    """The username lock keeps working against attempts from several addresses."""
+    import pytest
+    from fastapi import HTTPException
+
+    from app.routers import auth as auth_router
+
+    auth_router.reset_throttle()
+    try:
+        for _ in range(auth_router._MAX_FAILURES):
+            auth_router._record_failure(["user:admin"], "203.0.113.5")
+        auth_router._record_failure(["user:admin"], "198.51.100.9")
+        with pytest.raises(HTTPException) as exc:
+            auth_router._check_locked(["user:admin"])
+        assert exc.value.status_code == 429
+    finally:
+        auth_router.reset_throttle()
+
+
+def test_failure_window_expiry_drops_the_key(monkeypatch):
+    """Keys must be removed when their window empties, or the map leaks one
+    entry per username/address ever seen."""
+    from app.routers import auth as auth_router
+
+    auth_router.reset_throttle()
+    try:
+        now = [1000.0]
+        monkeypatch.setattr(auth_router.time, "monotonic", lambda: now[0])
+        auth_router._record_failure(["user:taster", "ip:203.0.113.5"], "203.0.113.5")
+        assert set(auth_router._failures) == {"user:taster", "ip:203.0.113.5"}
+
+        now[0] += auth_router._FAIL_WINDOW_SECONDS + 1
+        auth_router._check_locked(["user:taster", "ip:203.0.113.5"])
+        assert auth_router._failures == {}
+    finally:
+        auth_router.reset_throttle()
+
+
+def test_failure_map_is_bounded():
+    """The username half of the key is attacker-chosen, so the map is capped."""
+    from app.routers import auth as auth_router
+
+    auth_router.reset_throttle()
+    try:
+        for i in range(auth_router._MAX_TRACKED_KEYS + 100):
+            auth_router._record_failure([f"user:spray{i}"], "203.0.113.5")
+        assert len(auth_router._failures) <= auth_router._MAX_TRACKED_KEYS
+    finally:
+        auth_router.reset_throttle()
+
+
+def test_per_ip_lock_still_triggers_from_one_address(api, user):
+    """The per-IP rule is unchanged: one address failing enough times is locked."""
+    for _ in range(10):
+        api.post("/api/auth/login", json={"username": "taster", "password": "Wrong-Password-1!"})
+    resp = api.post("/api/auth/login", json={"username": "taster", "password": GOOD_PASSWORD})
+    assert resp.status_code == 429
